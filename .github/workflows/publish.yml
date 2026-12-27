@@ -60,9 +60,14 @@ jobs:
             [[ $existing == "$SHA" ]]
           fi
           versions=$(grep -E '^(dae|amneziawg-tools|kmod-amneziawg) - ' ./*.manifest)
+          upgrade_note=""
+          if [[ -f platform.sha256 ]]; then
+            upgrade_note="[从 v2-ci-5-1 升级说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/docs/upgrade-from-v5.md)"
+          fi
           gh release create "$TAG" ./* -R "$GITHUB_REPOSITORY" --verify-tag \
             --prerelease --title "TR3000 V1 U-Boot Mod · V2 · #$NUMBER" \
             --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。未经实机验证。请先备份并核对 SHA256。
+          $upgrade_note
           $versions
           [构建记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID)"
       - name: Retain the five most recent automated prereleases

@@ -11,7 +11,7 @@ sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
     libelf-dev libglib2.0-dev libgmp-dev libmpc-dev libmpfr-dev libyaml-dev libpython3-dev \
     clang llvm lld dwarves device-tree-compiler gperf help2man intltool cmake ninja-build \
     python3-pyelftools python3-ply python3-setuptools python3-docutils \
-    curl wget unzip rsync cpio file patch re2c subversion swig texinfo xxd zstd \
+    curl wget unzip rsync cpio file patch busybox squashfs-tools re2c subversion swig texinfo xxd zstd \
     bzip2 xz-utils zip p7zip-full ccache jq libreadline-dev libltdl-dev libgnutls28-dev
 sudo apt-get clean
 df -h .

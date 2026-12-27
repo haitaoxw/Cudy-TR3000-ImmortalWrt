@@ -12,6 +12,7 @@ on:
       - 'config/**'
       - 'files/**'
       - 'package/**'
+      - 'patches/**'
       - 'overrides/**'
       - 'source.lock'
       - 'components.lock'

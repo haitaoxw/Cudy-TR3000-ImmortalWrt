@@ -1,0 +1,15 @@
+TR3000 v1 U-Boot Mod uses separate kernel and rootfs volumes on the
+112 MiB UBI partition. The sysupgrade tar layout introduced by a703e79988
+has no chosen/rootdisk. Let this board reach the default NAND handler.
+Do not change the other FIT devices.
+
+--- a/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
++++ b/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh
+@@ -93,7 +93,6 @@
+ 	cmcc,a10-ubootmod|\
+ 	cmcc,rax3000m|\
+ 	cmcc,rax3000me|\
+-	cudy,tr3000-v1-ubootmod|\
+ 	cudy,wbr3000uax-v1-ubootmod|\
+ 	gatonetworks,gdsp|\
+ 	imou,lc-hx3001|\

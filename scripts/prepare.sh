@@ -44,6 +44,7 @@ fi
 if [[ $ref == ec9ef10efc65da1e6d1de4e2c043c0e13d08eed8 ]]; then
     echo r33648-ec9ef10efc > openwrt/version
 fi
+scripts/patch-sysupgrade.sh
 for name in packages luci routing telephony; do
     case $name in
         packages|luci) owner=immortalwrt ;;

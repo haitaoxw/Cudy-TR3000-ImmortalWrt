@@ -4,6 +4,12 @@
 
 仅构建 V2，包含 AmneziaWG、DAE、LuCI 和 `dae-update`。设备标识为 `cudy_tr3000-v1-ubootmod`。**请勿刷入原厂分区或其他型号。** 自动构建均为预发布版，需要实机验证。请先备份、核对分区和恢复方式，首次启动后设置强密码。
 
+## TR3000 系统内升级
+
+本项目的 [升级补丁](patches/001-tr3000-ubootmod-nand-sysupgrade.patch) 适用于 112 MiB UBI 分区，使用独立的 `kernel`、`rootfs` 和 `rootfs_data` 卷。编译前及发布前分别验证 TR3000 进入 NAND 升级流程。发布前还会从 sysupgrade 镜像中提取脚本与源码对比，校验失败时停止发布。
+
+**从 [v2-ci-5-1 首次升级](docs/upgrade-from-v5.md) 需要先修正旧系统的升级脚本。** 已内置修复的版本可直接使用 LuCI 升级。相同上游提交的固件可用 `sha256sum /rom/lib/upgrade/platform.sh` 与该版 `platform.sha256` 对照确认。
+
 ## 在 GitHub 上编译
 
 1. 打开 **Actions → Build TR3000 V2 → Run workflow**，选择 main。
@@ -24,7 +30,7 @@
 
 [本地 V2 历史备份](https://github.com/haitaoxw/Cudy-TR3000-ImmortalWrt/releases/tag/v2-local-20261207) 包含两种镜像、4 个配套 IPK、完整配置、软件清单、主源码与四个 feeds 的快照、AmneziaWG 和 DAE 的关键依赖。原始锁定版本早于上游后续的 mtwifi 安全修复，建议测试更新后再投入使用。
 
-主源码来自 [padavanonly/immortalwrt-mt798x-6.6](https://github.com/padavanonly/immortalwrt-mt798x-6.6)。恢复时解压主源码到 openwrt，四个 feed 分别解压到 openwrt/feeds 下的同名目录（均去掉最外层目录）。复制本仓库 package、files 和 overrides/dae/Makefile 到对应位置，按 [准备脚本](scripts/prepare.sh) 生成索引、安装 feeds 和展开配置。历史源码快照不包含 Git 历史，版本元数据可能变化，其他构建依赖仍需联网获取。
+主源码来自 [padavanonly/immortalwrt-mt798x-6.6](https://github.com/padavanonly/immortalwrt-mt798x-6.6)。恢复时解压主源码到 openwrt，四个 feed 分别解压到 openwrt/feeds 下的同名目录（均去掉最外层目录）。执行 `scripts/patch-sysupgrade.sh` 应用升级补丁，复制本仓库 package、files 和 overrides/dae/Makefile 到对应位置，按 [准备脚本](scripts/prepare.sh) 生成索引、安装 feeds 和展开配置。历史源码快照不包含 Git 历史，版本元数据可能变化，其他构建依赖仍需联网获取。
 
 ## 组件版本规则
 
