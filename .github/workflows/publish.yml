@@ -1,0 +1,76 @@
+name: Publish TR3000 V2
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: '已成功编译的 Build TR3000 V2 运行 ID'
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BUILD_ID: ${{ inputs.run_id || github.run_id }}
+    steps:
+      - name: Verify build origin and compute release tag
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$BUILD_ID" =~ ^[0-9]+$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          run=$(gh api "$repo/actions/runs/$BUILD_ID")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/build.yml" and .head_repository.full_name == $repo
+            and .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch")
+          ' <<<"$run"
+          sha=$(jq -r .head_sha <<<"$run")
+          number=$(jq -r .run_number <<<"$run")
+          attempt=$(jq -r .run_attempt <<<"$run")
+          tag="v2-ci-$number-$attempt"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tr3000-v2
+          path: out
+          run-id: ${{ env.BUILD_ID }}
+          github-token: ${{ github.token }}
+      - name: Verify checksums and publish the matching tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.build.outputs.tag }}
+          SHA: ${{ steps.build.outputs.sha }}
+          NUMBER: ${{ steps.build.outputs.number }}
+        run: |
+          cd out
+          sha256sum -c sha256sums
+          repo="repos/$GITHUB_REPOSITORY"
+          existing=$(gh api "$repo/git/matching-refs/tags/$TAG" | jq -r --arg tag "refs/tags/$TAG" '.[] | select(.ref == $tag) | .object.sha')
+          if [[ -z $existing ]]; then
+            gh api "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
+          else
+            [[ $existing == "$SHA" ]]
+          fi
+          versions=$(grep -E '^(dae|amneziawg-tools|kmod-amneziawg) - ' ./*.manifest)
+          gh release create "$TAG" ./* -R "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --title "TR3000 V1 U-Boot Mod · V2 · #$NUMBER" \
+            --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。未经实机验证。请先备份并核对 SHA256。
+          $versions
+          [构建记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID)"
+      - name: Retain the five most recent automated prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and .prerelease == true and (.tag_name | test("^v2-ci-[0-9]+-[0-9]+$")))] | sort_by(.published_at) | reverse | .[5:][] | .tag_name' |
+          while read -r tag; do
+            gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
