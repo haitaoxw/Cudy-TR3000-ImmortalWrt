@@ -14,6 +14,7 @@ on:
       - 'package/**'
       - 'overrides/**'
       - 'source.lock'
+      - 'components.lock'
       - 'scripts/**'
       - '.github/workflows/build.yml'
 
@@ -38,6 +39,13 @@ jobs:
         run: |
           scripts/upstream.sh > candidate.lock
           mv candidate.lock source.lock
+      - name: Resolve stable DAE and AmneziaWG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/components.py resolve > components.lock
+          cat components.lock
+          jq -r 'to_entries[] | "- " + .key + " · " + .value.tag' components.lock >> "$GITHUB_STEP_SUMMARY"
       - name: Prepare Ubuntu build host
         run: scripts/runner.sh
       - name: Fetch pinned sources and verify V2 selection
@@ -46,7 +54,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: openwrt/dl
-          key: dl-v2-${{ hashFiles('source.lock', 'config/**', 'package/**', 'overrides/**') }}
+          key: dl-v2-${{ hashFiles('source.lock', 'components.lock', 'config/**', 'package/**', 'overrides/**') }}
       - name: Download dependencies
         working-directory: openwrt
         run: make -j8 download || make -j1 download V=s
@@ -87,9 +95,10 @@ jobs:
           cd out
           sha256sum -c sha256sums
           tag="v2-ci-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          versions=$(jq -r 'to_entries | map(.key + " " + .value.tag) | join(" · ")' components.lock)
           gh release create "$tag" ./* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "TR3000 V1 U-Boot Mod · V2 · #$GITHUB_RUN_NUMBER" \
-            --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。含 AmneziaWG 和 DAE，未经实机验证。请先备份并核对 SHA256。构建记录 $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。${versions}。未经实机验证。请先备份并核对 SHA256。构建记录 $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: Retain the five most recent automated prereleases
         env:
           GH_TOKEN: ${{ github.token }}

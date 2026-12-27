@@ -24,29 +24,27 @@ jobs:
         run: |
           echo '### 上游相对固定版本的变化' >> "$GITHUB_STEP_SUMMARY"
           scripts/upstream.sh > candidate.lock
+          scripts/components.py resolve > candidate.json
+          echo '### 当前稳定组件' >> "$GITHUB_STEP_SUMMARY"
+          jq -r 'to_entries[] | "- " + .key + " · " + .value.tag' candidate.json >> "$GITHUB_STEP_SUMMARY"
           last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
             '[.[] | select(.draft == false and (.tag_name | test("^v2-ci-[0-9]+-[0-9]+$")))] | sort_by(.published_at) | last | .tag_name // ""')
+          cp components.lock previous.json
           if [[ -n $last ]]; then
             gh release download "$last" -p source.lock -O previous.lock
+            has_lock=$(gh release view "$last" --json assets --jq 'any(.assets[]; .name == "components.lock")')
+            if [[ $has_lock == true ]]; then
+              gh release download "$last" -p components.lock -O previous.json
+            fi
           else
             cp source.lock previous.lock
           fi
-          if cmp -s previous.lock candidate.lock; then
+          if cmp -s previous.lock candidate.lock && cmp -s previous.json candidate.json; then
             echo '上游与最近构建版本相同，跳过编译。' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'changed=true' >> "$GITHUB_OUTPUT"
             echo '检测到版本变化，周日检查时触发测试构建。' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Report upstream component releases
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          echo '### 独立组件（仅提示，不自动替换）' >> "$GITHUB_STEP_SUMMARY"
-          for repo in daeuniverse/dae amnezia-vpn/amneziawg-tools amnezia-vpn/amneziawg-linux-kernel-module; do
-            tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name || gh api "repos/$repo/tags?per_page=1" --jq '.[0].name')
-            echo "- [$repo · $tag](https://github.com/$repo/releases)" >> "$GITHUB_STEP_SUMMARY"
-          done
   weekly:
     needs: check
     if: github.event.schedule == '17 21 * * 6' && needs.check.outputs.changed == 'true'

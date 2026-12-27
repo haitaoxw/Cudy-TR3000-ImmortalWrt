@@ -46,6 +46,7 @@ for name in packages luci routing telephony; do
     checkout "openwrt/feeds/$name" "$owner/$name" "$sha"
     printf 'src-git %s https://github.com/%s/%s.git^%s\n' "$name" "$owner" "$name" "$sha" >> openwrt/feeds.conf
 done
+scripts/components.py apply
 cp -a package/. openwrt/package/
 cp -a files/. openwrt/files/
 cp overrides/dae/Makefile openwrt/feeds/packages/net/dae/
