@@ -24,7 +24,15 @@ checkout() {
 }
 ref=$(revision immortalwrt)
 mkdir openwrt
-if ! checkout openwrt padavanonly/immortalwrt-mt798x-6.6 "$ref"; then
+if checkout openwrt padavanonly/immortalwrt-mt798x-6.6 "$ref"; then
+    # LuCI uses path history, autocore uses the number of commits touching it.
+    git -C openwrt config remote.origin.promisor true
+    git -C openwrt config remote.origin.partialclonefilter blob:none
+    timeout 360s git -C openwrt fetch --unshallow --filter=blob:none --no-tags origin "$ref" ||
+        timeout 360s git -C openwrt fetch --unshallow --filter=blob:none --no-tags origin "$ref"
+    git -C openwrt update-ref refs/remotes/origin/build "$ref"
+    git -C openwrt checkout -q -b build --track origin/build
+else
     # The migration snapshot is a git archive of exactly this upstream commit.
     [[ $ref == ec9ef10efc65da1e6d1de4e2c043c0e13d08eed8 ]] || exit 1
     archive="immortalwrt-$ref.tar.zst"
