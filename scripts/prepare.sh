@@ -48,13 +48,14 @@ for name in packages luci routing telephony; do
 done
 cp -a package/. openwrt/package/
 cp -a files/. openwrt/files/
-cp config/tr3000.config openwrt/.config
 cp overrides/dae/Makefile openwrt/feeds/packages/net/dae/
 cd openwrt
 ./scripts/feeds update -i -a
 ./scripts/feeds install -a
+# feeds install may regenerate an existing .config before all packages are visible.
+cp "$base/config/tr3000.config" .config
 make defconfig
-for option in TARGET_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod PACKAGE_{kmod-amneziawg,amneziawg-tools,luci-proto-amneziawg,dae,luci-app-dae} KERNEL_DEBUG_INFO_BTF; do
+for option in TARGET_mediatek_filogic_DEVICE_cudy_tr3000-v1-ubootmod PACKAGE_{kmod-amneziawg,amneziawg-tools,luci-proto-amneziawg,dae,luci-app-dae} KERNEL_DEBUG_INFO_BTF KERNEL_XDP_SOCKETS; do
     grep -Fx "CONFIG_$option=y" .config || { echo "Missing $option"; exit 1; }
 done
 if grep -q '^CONFIG_PACKAGE_luci-app-openclash=y' .config; then exit 1; fi
