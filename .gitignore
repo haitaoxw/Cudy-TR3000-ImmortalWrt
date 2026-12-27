@@ -1,0 +1,6 @@
+/openwrt/
+/out/
+.config*
+key-build*
+*.pem
+.env*

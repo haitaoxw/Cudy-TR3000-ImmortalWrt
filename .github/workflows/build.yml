@@ -1,0 +1,80 @@
+name: Build TR3000 V2
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'config/**'
+      - 'files/**'
+      - 'package/**'
+      - 'overrides/**'
+      - 'source.lock'
+      - 'scripts/**'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: tr3000-v2
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Ubuntu build host
+        run: scripts/runner.sh
+      - name: Fetch pinned sources and verify V2 selection
+        run: scripts/prepare.sh
+      - name: Restore downloaded sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: openwrt/dl
+          key: dl-v2-${{ hashFiles('source.lock', 'config/**', 'package/**', 'overrides/**') }}
+      - name: Download dependencies
+        working-directory: openwrt
+        run: make -j8 download || make -j1 download V=s
+      - name: Compile firmware
+        working-directory: openwrt
+        run: |
+          (while true; do df -h .; sleep 300; done) &
+          monitor=$!
+          trap 'kill "$monitor" || true' EXIT
+          make -j"$(nproc)" || make -j1 V=s
+      - name: Verify images and collect matching packages
+        run: scripts/collect.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tr3000-v2
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Disk usage
+        if: always()
+        run: df -h .
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tr3000-v2
+          path: out
+      - name: Publish verified V2 prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum -c sha256sums
+          tag="v2-ci-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" ./* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "TR3000 V1 U-Boot Mod · V2 · #$GITHUB_RUN_NUMBER" \
+            --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。含 AmneziaWG 和 DAE，未经实机验证。请先备份并核对 SHA256。构建记录 $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

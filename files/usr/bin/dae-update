@@ -1,0 +1,234 @@
+#!/bin/sh
+# Online updater for dae binary and GeoIP/GeoSite rules on OpenWrt/ImmortalWrt
+# Usage:
+#   dae-update [core|geodata|all|status] [vX.Y.Z] [--force]
+# Optional environment variable:
+#   GITHUB_PROXY="https://gh-proxy.com/" dae-update all
+
+set -eu
+
+DAE_BIN="/usr/bin/dae"
+DAE_INIT="/etc/init.d/dae"
+GEODATA_DIR="/usr/share/v2ray"
+TMP_DIR="/tmp/dae-update"
+GITHUB_PROXY="${GITHUB_PROXY:-}"
+
+log() {
+	printf '[dae-update] %s\n' "$*"
+}
+
+err() {
+	printf '[dae-update] ERROR: %s\n' "$*" >&2
+}
+
+cleanup() {
+	rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT INT TERM
+
+detect_arch() {
+	case "$(uname -m)" in
+		aarch64) echo "arm64" ;;
+		x86_64)  echo "x86_64" ;;
+		armv7l)  echo "armv7" ;;
+		*)
+			err "Unsupported architecture: $(uname -m)"
+			exit 1
+			;;
+	esac
+}
+
+dl_url() {
+	if [ -n "$GITHUB_PROXY" ]; then
+		printf '%s/%s' "${GITHUB_PROXY%/}" "$1"
+	else
+		printf '%s' "$1"
+	fi
+}
+
+get_current_version() {
+	if [ -x "$DAE_BIN" ]; then
+		"$DAE_BIN" --version 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^v?[0-9]+\.[0-9]+/) {print $i; exit}}'
+	else
+		echo "not-installed"
+	fi
+}
+
+get_latest_tag() {
+	curl -fsSL --connect-timeout 15 --max-time 30 \
+		"https://api.github.com/repos/daeuniverse/dae/releases/latest" \
+		| sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+update_core() {
+	target_ver="${1:-}"
+	force="${2:-0}"
+	arch="$(detect_arch)"
+	cur_ver="$(get_current_version)"
+
+	if [ -z "$target_ver" ]; then
+		log "Checking latest dae release..."
+		target_ver="$(get_latest_tag)"
+		if [ -z "$target_ver" ]; then
+			err "Failed to query latest release from GitHub API."
+			exit 1
+		fi
+	fi
+
+	case "$target_ver" in
+		v*) ;;
+		*) target_ver="v${target_ver}" ;;
+	esac
+
+	log "Current version: ${cur_ver}, Target version: ${target_ver} (${arch})"
+	if [ "$force" != "1" ] && [ "${cur_ver#v}" = "${target_ver#v}" ]; then
+		log "Already up to date. Pass --force to reinstall."
+		return 0
+	fi
+
+	mkdir -p "$TMP_DIR"
+	asset="dae-linux-${arch}.zip"
+	base_url="https://github.com/daeuniverse/dae/releases/download/${target_ver}"
+
+	log "Downloading ${asset} and checksum..."
+	curl -fsSL --connect-timeout 20 --max-time 300 -o "${TMP_DIR}/${asset}" "$(dl_url "${base_url}/${asset}")"
+	curl -fsSL --connect-timeout 20 --max-time 60  -o "${TMP_DIR}/${asset}.dgst" "$(dl_url "${base_url}/${asset}.dgst")"
+
+	expected_sha="$(awk '$3 == "sha256" {print $1; exit}' "${TMP_DIR}/${asset}.dgst")"
+	actual_sha="$(sha256sum "${TMP_DIR}/${asset}" | awk '{print $1}')"
+	if [ -z "$expected_sha" ] || [ "$expected_sha" != "$actual_sha" ]; then
+		err "SHA256 mismatch! expected=${expected_sha:-empty} actual=${actual_sha:-empty}"
+		exit 1
+	fi
+	log "SHA256 verified: ${actual_sha}"
+
+	unzip -oq "${TMP_DIR}/${asset}" "dae-linux-${arch}" "example.dae" -d "$TMP_DIR"
+	new_bin="${TMP_DIR}/dae-linux-${arch}"
+	chmod 0755 "$new_bin"
+
+	new_ver="$("$new_bin" --version 2>&1 || true)"
+	if [ -z "$new_ver" ]; then
+		err "Downloaded binary failed to execute."
+		exit 1
+	fi
+	log "Verified new binary: ${new_ver}"
+
+	cfg_file="$(uci -q get dae.config.config_file 2>/dev/null || echo /etc/dae/config.dae)"
+	if [ "$force" != "1" ] && [ -f "$cfg_file" ] && [ -s "$cfg_file" ]; then
+		log "Validating existing config (${cfg_file}) with new binary..."
+		if ! "$new_bin" validate -c "$cfg_file"; then
+			err "Config validation failed with ${target_ver}; aborting upgrade (use --force to override)."
+			exit 1
+		fi
+	fi
+
+	was_running=0
+	if [ -x "$DAE_INIT" ] && "$DAE_INIT" running >/dev/null 2>&1; then
+		was_running=1
+	fi
+
+	backup_bin="${TMP_DIR}/dae.bak"
+	[ -f "$DAE_BIN" ] && cp -f "$DAE_BIN" "$backup_bin"
+
+	if [ "$was_running" -eq 1 ]; then
+		log "Stopping dae service..."
+		"$DAE_INIT" stop || true
+	fi
+
+	mv -f "$new_bin" "$DAE_BIN"
+	chmod 0755 "$DAE_BIN"
+	if [ -f "${TMP_DIR}/example.dae" ]; then
+		mkdir -p /etc/dae
+		mv -f "${TMP_DIR}/example.dae" /etc/dae/example.dae
+	fi
+
+	if [ "$was_running" -eq 1 ]; then
+		log "Starting dae service..."
+		if ! "$DAE_INIT" start; then
+			err "Failed to start dae ${target_ver}, rolling back..."
+			if [ -f "$backup_bin" ]; then
+				mv -f "$backup_bin" "$DAE_BIN"
+				chmod 0755 "$DAE_BIN"
+				"$DAE_INIT" start || true
+			fi
+			exit 1
+		fi
+	fi
+
+	log "Successfully updated dae to ${target_ver}."
+}
+
+update_geodata() {
+	mkdir -p "$TMP_DIR" "$GEODATA_DIR"
+	base_url="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
+
+	for f in geoip.dat geosite.dat; do
+		log "Downloading ${f}..."
+		curl -fsSL --connect-timeout 20 --max-time 300 -o "${TMP_DIR}/${f}" "$(dl_url "${base_url}/${f}")"
+		curl -fsSL --connect-timeout 20 --max-time 60  -o "${TMP_DIR}/${f}.sha256sum" "$(dl_url "${base_url}/${f}.sha256sum")"
+		expected_sha="$(awk '{print $1; exit}' "${TMP_DIR}/${f}.sha256sum")"
+		actual_sha="$(sha256sum "${TMP_DIR}/${f}" | awk '{print $1}')"
+		if [ -z "$expected_sha" ] || [ "$expected_sha" != "$actual_sha" ]; then
+			err "SHA256 mismatch for ${f}! expected=${expected_sha:-empty} actual=${actual_sha:-empty}"
+			exit 1
+		fi
+	done
+
+	mv -f "${TMP_DIR}/geoip.dat" "${GEODATA_DIR}/geoip.dat"
+	mv -f "${TMP_DIR}/geosite.dat" "${GEODATA_DIR}/geosite.dat"
+	chmod 0644 "${GEODATA_DIR}/geoip.dat" "${GEODATA_DIR}/geosite.dat"
+	log "Updated geoip.dat and geosite.dat in ${GEODATA_DIR}."
+
+	if [ -x "$DAE_INIT" ] && "$DAE_INIT" running >/dev/null 2>&1; then
+		log "Hot-reloading dae service..."
+		"$DAE_INIT" hot_reload || "$DAE_INIT" restart || true
+	fi
+}
+
+cmd="${1:-core}"
+shift || true
+
+ver_arg=""
+force_flag="0"
+for arg in "$@"; do
+	case "$arg" in
+		--force|-f) force_flag="1" ;;
+		*) ver_arg="$arg" ;;
+	esac
+done
+
+case "$cmd" in
+	status)
+		log "Installed dae: $(get_current_version)"
+		log "Latest upstream: $(get_latest_tag || echo 'unavailable')"
+		;;
+	core)
+		update_core "$ver_arg" "$force_flag"
+		;;
+	geodata)
+		update_geodata
+		;;
+	all)
+		update_core "$ver_arg" "$force_flag"
+		update_geodata
+		;;
+	-h|--help|help)
+		cat << 'USAGE'
+Usage: dae-update [command] [vX.Y.Z] [--force]
+
+Commands:
+  core [vX.Y.Z]  Update /usr/bin/dae to latest or specified version (default)
+  geodata        Update geoip.dat and geosite.dat and hot-reload dae
+  all            Update both dae core and geodata
+  status         Show installed vs latest upstream dae version
+
+Environment:
+  GITHUB_PROXY   Optional GitHub mirror prefix, e.g.:
+                 GITHUB_PROXY="https://gh-proxy.com/" dae-update all
+USAGE
+		;;
+	*)
+		err "Unknown command: $cmd (try 'dae-update --help')"
+		exit 1
+		;;
+esac
