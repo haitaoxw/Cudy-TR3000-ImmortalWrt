@@ -17,5 +17,9 @@ cp "$target"/packages/kmod-amneziawg_*.ipk bin/packages/*/*/{amneziawg-tools,luc
 cp .config "$out/full.config"
 cp "${LOCK_FILE:-$base/source.lock}" "$out/source.lock"
 cd "$out"
+# GitHub Releases replaces tildes in asset names with dots.
+for file in *.ipk; do
+    if [[ $file == *'~'* ]]; then mv "$file" "${file//\~/.}"; fi
+done
 sha256sum * > sha256sums
 sha256sum -c sha256sums
