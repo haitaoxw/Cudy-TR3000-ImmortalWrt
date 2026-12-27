@@ -1,6 +1,6 @@
-# 从 v2-ci-5-1 首次升级
+# 从 2026.12.27-r33659-3 首次升级
 
-仅适用于 Cudy TR3000 V1 U-Boot Mod 的 112 MiB UBI 布局，且当前运行的是 [v2-ci-5-1](https://github.com/haitaoxw/Cudy-TR3000-ImmortalWrt/releases/tag/v2-ci-5-1)。升级由当前系统执行。该版仍将 TR3000 交给 FIT 处理器，缺少 `chosen/rootdisk` 时可能直接重启，继续运行旧固件。
+仅适用于 Cudy TR3000 V1 U-Boot Mod 的 112 MiB UBI 布局，且当前运行的是 [2026.12.27-r33659-3](https://github.com/haitaoxw/Cudy-TR3000-ImmortalWrt/releases/tag/2026.12.27-r33659-3)。升级由当前系统执行。该版仍将 TR3000 交给 FIT 处理器，缺少 `chosen/rootdisk` 时可能直接重启，继续运行旧固件。
 
 先将配置备份下载到电脑，确认具备 U-Boot 救援条件。使用有线连接，保持供电。下面的命令只覆盖当前系统的升级脚本，不刷写固件或重启。原件保留在只读的 `/rom`。
 

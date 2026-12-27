@@ -15,10 +15,11 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency: tr3000-release
     env:
       BUILD_ID: ${{ inputs.run_id || github.run_id }}
     steps:
-      - name: Verify build origin and compute release tag
+      - name: Verify build origin
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,12 +32,7 @@ jobs:
             and .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch")
           ' <<<"$run"
           sha=$(jq -r .head_sha <<<"$run")
-          number=$(jq -r .run_number <<<"$run")
-          attempt=$(jq -r .run_attempt <<<"$run")
-          tag="v2-ci-$number-$attempt"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "number=$number" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tr3000-v2
@@ -46,26 +42,29 @@ jobs:
       - name: Verify checksums and publish the matching tag
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.build.outputs.tag }}
           SHA: ${{ steps.build.outputs.sha }}
-          NUMBER: ${{ steps.build.outputs.number }}
         run: |
+          set -o pipefail
           cd out
           sha256sum -c sha256sums
           repo="repos/$GITHUB_REPOSITORY"
-          existing=$(gh api "$repo/git/matching-refs/tags/$TAG" | jq -r --arg tag "refs/tags/$TAG" '.[] | select(.ref == $tag) | .object.sha')
-          if [[ -z $existing ]]; then
-            gh api "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
-          else
-            [[ $existing == "$SHA" ]]
-          fi
+          # Use the upstream revision embedded in this build, not the current branch.
+          version=$(cat version.buildinfo)
+          [[ $version =~ ^(r[0-9]+)-[0-9a-f]+$ ]] || { echo "Invalid version.buildinfo"; exit 1; }
+          revision=${BASH_REMATCH[1]}
+          day=$(TZ=Asia/Shanghai date +%Y.%m.%d)
+          # Count across all upstream revisions on the same day, including reserved tags.
+          next=$(gh api --paginate "$repo/git/matching-refs/tags/$day-" |
+            jq -sr '[.[][] | .ref | capture("^refs/tags/[0-9]{4}[.][0-9]{2}[.][0-9]{2}-r[0-9]+-(?<n>[1-9][0-9]*)$").n | tonumber] | (max // 0) + 1')
+          TAG="$day-$revision-$next"
+          gh api "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
           versions=$(grep -E '^(dae|amneziawg-tools|kmod-amneziawg) - ' ./*.manifest)
           upgrade_note=""
           if [[ -f platform.sha256 ]]; then
-            upgrade_note="[从 v2-ci-5-1 升级说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/docs/upgrade-from-v5.md)"
+            upgrade_note="[从 2026.12.27-r33659-3 升级说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$SHA/docs/upgrade-from-v5.md)"
           fi
           gh release create "$TAG" ./* -R "$GITHUB_REPOSITORY" --verify-tag \
-            --prerelease --title "TR3000 V1 U-Boot Mod · V2 · #$NUMBER" \
+            --prerelease --title "TR3000 V1 U-Boot Mod · $TAG" \
             --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。未经实机验证。请先备份并核对 SHA256。
           $upgrade_note
           $versions
@@ -75,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
-            '[.[] | select(.draft == false and .prerelease == true and (.tag_name | test("^v2-ci-[0-9]+-[0-9]+$")))] | sort_by(.published_at) | reverse | .[5:][] | .tag_name' |
+            '[.[] | select(.draft == false and .prerelease == true and (.tag_name | test("^[0-9]{4}[.][0-9]{2}[.][0-9]{2}-r[0-9]+-[1-9][0-9]*$")))] | sort_by(.published_at) | reverse | .[5:][] | .tag_name' |
           while read -r tag; do
             gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
           done
