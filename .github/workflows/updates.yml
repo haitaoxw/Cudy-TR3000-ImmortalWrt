@@ -1,0 +1,60 @@
+name: Check upstream
+on:
+  schedule:
+    - cron: '17 20 * * *' # 04:17 China
+    - cron: '17 21 * * 6' # Sunday 05:17 China
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare branches with last successful firmware
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo '### 上游相对固定版本的变化' >> "$GITHUB_STEP_SUMMARY"
+          scripts/upstream.sh > candidate.lock
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and (.tag_name | test("^v2-ci-[0-9]+-[0-9]+$")))] | sort_by(.published_at) | last | .tag_name // ""')
+          if [[ -n $last ]]; then
+            gh release download "$last" -p source.lock -O previous.lock
+          else
+            cp source.lock previous.lock
+          fi
+          if cmp -s previous.lock candidate.lock; then
+            echo '上游与最近构建版本相同，跳过编译。' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            echo '检测到版本变化，周日检查时触发测试构建。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Report upstream component releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo '### 独立组件（仅提示，不自动替换）' >> "$GITHUB_STEP_SUMMARY"
+          for repo in daeuniverse/dae amnezia-vpn/amneziawg-tools amnezia-vpn/amneziawg-linux-kernel-module; do
+            tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name || gh api "repos/$repo/tags?per_page=1" --jq '.[0].name')
+            echo "- [$repo · $tag](https://github.com/$repo/releases)" >> "$GITHUB_STEP_SUMMARY"
+          done
+  weekly:
+    needs: check
+    if: github.event.schedule == '17 21 * * 6' && needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Start a test build for new upstream commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref main -f latest=true

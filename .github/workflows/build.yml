@@ -1,6 +1,11 @@
 name: Build TR3000 V2
 on:
   workflow_dispatch:
+    inputs:
+      latest:
+        description: '测试最新上游源码和 feeds（默认使用 source.lock）'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -26,6 +31,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Select latest upstream test revisions
+        if: inputs.latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/upstream.sh > candidate.lock
+          mv candidate.lock source.lock
       - name: Prepare Ubuntu build host
         run: scripts/runner.sh
       - name: Fetch pinned sources and verify V2 selection
@@ -78,3 +90,12 @@ jobs:
           gh release create "$tag" ./* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "TR3000 V1 U-Boot Mod · V2 · #$GITHUB_RUN_NUMBER" \
             --notes "仅适用于 Cudy TR3000 V1 U-Boot Mod。含 AmneziaWG 和 DAE，未经实机验证。请先备份并核对 SHA256。构建记录 $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: Retain the five most recent automated prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and .prerelease == true and (.tag_name | test("^v2-ci-[0-9]+-[0-9]+$")))] | sort_by(.published_at) | reverse | .[5:][] | .tag_name' |
+          while read -r tag; do
+            gh release delete "$tag" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done
